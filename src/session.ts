@@ -1,4 +1,12 @@
-import type { AgentEvent, AgentSession, Logger, ModelContent, ModelOptions } from "@valethq/sdk";
+import type {
+  AgentEvent,
+  AgentInteractionRequest,
+  AgentInteractionResponse,
+  AgentSession,
+  Logger,
+  ModelContent,
+  ModelOptions,
+} from "@valethq/sdk";
 import type { AcpClient } from "./acp";
 import { asEffort, optionValues, toAcp } from "./models";
 import { drainText, mapStop, mapUpdate, newUpdateState, type UpdateState } from "./events";
@@ -28,6 +36,10 @@ export class DevinSession implements AgentSession {
   private interrupted = "";
   private lastUsed?: number;
   private effort?: string;
+  private active?: {
+    push(event: AgentEvent): void;
+    asks: Set<(response: AgentInteractionResponse) => void>;
+  };
   private fast?: boolean;
 
   constructor(private init: SessionInit) {
@@ -35,6 +47,7 @@ export class DevinSession implements AgentSession {
     this.generation = init.client.generation;
     this.effort = asEffort(init.effort) ?? init.effort;
     this.fast = init.fast;
+    init.client.asker(init.id, (params) => this.askPermission(params));
   }
 
   get options(): unknown {
@@ -107,7 +120,53 @@ export class DevinSession implements AgentSession {
   async close(): Promise<void> {
     this.init.client.unlisten(this.init.id);
     this.init.client.unguard(this.init.id);
+    this.init.client.unask(this.init.id);
     this.init.onClose();
+  }
+
+  private askPermission(params: Record<string, unknown>): Promise<AgentInteractionResponse> {
+    const active = this.active;
+    const denied: AgentInteractionResponse = { type: "option", optionId: "deny" };
+    if (!active) return Promise.resolve(denied);
+    const toolCall = (params.toolCall ?? {}) as Record<string, unknown>;
+    const title = String(toolCall.title ?? toolCall.name ?? toolCall.kind ?? "Tool call");
+    const rawOptions = Array.isArray(params.options) ? (params.options as Record<string, unknown>[]) : [];
+    const options: NonNullable<AgentInteractionRequest["options"]> = rawOptions.map((option) => {
+      const kind = String(option.kind ?? "");
+      return {
+        id: String(option.optionId ?? option.id ?? ""),
+        label: String(option.name ?? option.label ?? option.optionId ?? "Choose"),
+        tone: kind.startsWith("allow")
+          ? ("allow" as const)
+          : kind.startsWith("reject")
+            ? ("deny" as const)
+            : ("neutral" as const),
+        ...(kind.endsWith("_once")
+          ? { persistence: "once" as const }
+          : kind.endsWith("_always")
+            ? { persistence: "always" as const }
+            : {}),
+      };
+    });
+    return new Promise<AgentInteractionResponse>((resolve) => {
+      const respond = (response: AgentInteractionResponse) => {
+        if (!active.asks.delete(respond)) return;
+        resolve(response);
+      };
+      active.asks.add(respond);
+      active.push({
+        type: "interaction",
+        request: {
+          kind: "permission",
+          title,
+          summary: title,
+          callId: String(toolCall.toolCallId ?? ""),
+          detail: toolCall,
+          ...(options.length ? { options } : {}),
+        },
+        respond,
+      });
+    });
   }
 
   private async promptBlocks(input: { content: ModelContent[]; preamble?: string }): Promise<Block[]> {
@@ -170,6 +229,8 @@ export class DevinSession implements AgentSession {
       queue.push(e);
       wake?.();
     };
+    const asks = new Set<(response: AgentInteractionResponse) => void>();
+    this.active = { push, asks };
     client.listen(id, (u) => {
       for (const e of mapUpdate(u, state)) push(e);
     });
@@ -211,6 +272,9 @@ export class DevinSession implements AgentSession {
       this.lastUsed = state.contextTokens;
       signal.removeEventListener("abort", cancel);
       client.unlisten(id);
+      if (this.active?.asks === asks) this.active = undefined;
+      for (const respond of asks) respond({ type: "option", optionId: "deny" });
+      asks.clear();
     }
   }
 }
