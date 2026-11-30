@@ -48,6 +48,7 @@ export class DevinSession implements AgentSession {
     this.effort = asEffort(init.effort) ?? init.effort;
     this.fast = init.fast;
     init.client.asker(init.id, (params) => this.askPermission(params));
+    init.client.elicitor(init.id, (params) => this.askElicitation(params));
   }
 
   get options(): unknown {
@@ -121,6 +122,7 @@ export class DevinSession implements AgentSession {
     this.init.client.unlisten(this.init.id);
     this.init.client.unguard(this.init.id);
     this.init.client.unask(this.init.id);
+    this.init.client.unelicit(this.init.id);
     this.init.onClose();
   }
 
@@ -163,6 +165,39 @@ export class DevinSession implements AgentSession {
           callId: String(toolCall.toolCallId ?? ""),
           detail: toolCall,
           ...(options.length ? { options } : {}),
+        },
+        respond,
+      });
+    });
+  }
+
+  /** An `elicitation/create` form as an input interaction; the response is the elicitation result. */
+  private askElicitation(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const cancel: Record<string, unknown> = { action: "cancel" };
+    const active = this.active;
+    if (!active) return Promise.resolve(cancel);
+    const schema = params.requestedSchema;
+    if (typeof schema !== "object" || schema === null || Array.isArray(schema))
+      return Promise.resolve(cancel);
+    const title = String(params.message ?? "Input requested");
+    return new Promise<Record<string, unknown>>((resolve) => {
+      const respond = (response: AgentInteractionResponse) => {
+        if (!active.asks.delete(respond)) return;
+        if (response.type === "values") resolve({ action: "accept", content: response.values });
+        else if (response.type === "option" && response.optionId === "deny") resolve({ action: "decline" });
+        else resolve(cancel);
+      };
+      active.asks.add(respond);
+      active.push({
+        type: "interaction",
+        request: {
+          kind: "input",
+          title,
+          summary: title,
+          ...(params.toolCallId !== undefined && { callId: String(params.toolCallId) }),
+          detail: params,
+          inputSchema: schema as Record<string, unknown>,
+          options: [{ id: "deny", label: "Decline", tone: "deny" }],
         },
         respond,
       });

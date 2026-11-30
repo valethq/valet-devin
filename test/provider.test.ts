@@ -304,3 +304,34 @@ test("utility rejects when the model is unavailable", async () => {
 test("the provider names the Devin logo for UIs", () => {
   expect((setup().provider as { icon?: string }).icon).toBe("devin");
 });
+
+test("elicitation/create becomes an input interaction and accept carries the form values", async () => {
+  const { open } = setup();
+  const s = await open();
+  const events: import("@valethq/sdk").AgentEvent[] = [];
+  for await (const e of s.prompt(input("elicit"), new AbortController().signal)) {
+    if (e.type === "interaction") void e.respond({ type: "values", values: { runner: "arm64" } });
+    events.push(e);
+  }
+  const ix = events.find((e) => e.type === "interaction");
+  if (ix?.type !== "interaction") throw new Error("expected an interaction");
+  expect(ix.request).toMatchObject({
+    kind: "input",
+    title: "Which runner?",
+    callId: "t9",
+    inputSchema: { type: "object" },
+    options: [{ id: "deny", label: "Decline", tone: "deny" }],
+  });
+  expect(events.some((e) => e.type === "text-delta" && e.text === "elicitation:accept")).toBe(true);
+});
+
+test("a declined elicitation answers decline", async () => {
+  const { open } = setup();
+  const s = await open();
+  const events: import("@valethq/sdk").AgentEvent[] = [];
+  for await (const e of s.prompt(input("elicit"), new AbortController().signal)) {
+    if (e.type === "interaction") void e.respond({ type: "option", optionId: "deny" });
+    events.push(e);
+  }
+  expect(events.some((e) => e.type === "text-delta" && e.text === "elicitation:decline")).toBe(true);
+});
