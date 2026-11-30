@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
 const logFile = process.argv[process.argv.indexOf("--log") + 1];
 // biome-ignore lint/suspicious/noExplicitAny: loose JSON in a test fixture
@@ -27,13 +27,18 @@ const update = (sessionId: string, u: object) =>
 const text = (sessionId: string, kind: string, t: string) =>
   update(sessionId, { sessionUpdate: kind, content: { type: "text", text: t } });
 const log = (m: Msg) => logFile && appendFileSync(logFile, `${JSON.stringify(m)}\n`);
+const lost = () => (existsSync(`${logFile}.lost`) ? readFileSync(`${logFile}.lost`, "utf8").split("\n") : []);
 
 async function prompt(id: unknown, p: Msg) {
   const sid = p.sessionId as string;
   const input = p.prompt.map((b: Msg) => b.text).join(" ");
   const usage = { inputTokens: 10, outputTokens: 5, cachedReadTokens: 0, totalTokens: 15 };
   out({ jsonrpc: "2.0", method: "_cognition.ai/noise", params: {} });
-  if (input.includes("crash")) process.exit(1);
+  if (input.includes("crash")) {
+    // "crash and forget": the session is gone from Devin's store too.
+    if (input.includes("forget")) appendFileSync(`${logFile}.lost`, `${sid}\n`);
+    process.exit(1);
+  }
   if (input.includes("partial")) {
     update(sid, { sessionUpdate: "tool_call", toolCallId: "p1", title: "Sleep", kind: "execute" });
     for (const t of ["tick1\n", "tick1\ntick2\n"]) {
@@ -156,7 +161,7 @@ async function handle(m: Msg) {
         configOptions: configOptions(),
       });
     case "session/load":
-      if (!String(params.sessionId).startsWith("fake-")) {
+      if (!String(params.sessionId).startsWith("fake-") || lost().includes(String(params.sessionId))) {
         return out({ jsonrpc: "2.0", id, error: { code: -32602, message: "unknown session" } });
       }
       text(params.sessionId, "agent_message_chunk", "REPLAYED");

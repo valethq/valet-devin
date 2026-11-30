@@ -7,7 +7,7 @@ import type {
   ModelContent,
   ModelOptions,
 } from "@valethq/sdk";
-import type { AcpClient } from "./acp";
+import type { AcpClient, Guard } from "./acp";
 import { asEffort, optionValues, toAcp } from "./models";
 import { drainText, mapStop, mapUpdate, newUpdateState, type UpdateState } from "./events";
 
@@ -25,6 +25,10 @@ export interface SessionInit {
   mcpServers: Record<string, unknown>[];
   log: Logger;
   blobPath(id: string): string;
+  /** Guards the session's tool calls; registered again when the session is replaced. */
+  guard: Guard;
+  /** The session was replaced by a new Devin session; valet stores its id as the resumeId. */
+  onNewId(id: string): void;
   onClose(): void;
 }
 
@@ -33,6 +37,9 @@ type Block = { type: "text"; text: string } | { type: "image"; mimeType: string;
 export class DevinSession implements AgentSession {
   readonly reseeded: boolean;
   private generation: number;
+  /** The session was replaced before the next turn, so that turn sends valet's reseed content. */
+  private fresh = false;
+  private preamble?: string;
   private interrupted = "";
   private lastUsed?: number;
   private effort?: string;
@@ -47,8 +54,21 @@ export class DevinSession implements AgentSession {
     this.generation = init.client.generation;
     this.effort = asEffort(init.effort) ?? init.effort;
     this.fast = init.fast;
-    init.client.asker(init.id, (params) => this.askPermission(params));
-    init.client.elicitor(init.id, (params) => this.askElicitation(params));
+    this.attach();
+  }
+
+  /** Registers the guard and interaction callbacks under the current Devin session id. */
+  private attach(): void {
+    this.init.client.guard(this.init.id, this.init.guard);
+    this.init.client.asker(this.init.id, (params) => this.askPermission(params));
+    this.init.client.elicitor(this.init.id, (params) => this.askElicitation(params));
+  }
+
+  private detach(id: string): void {
+    this.init.client.unlisten(id);
+    this.init.client.unguard(id);
+    this.init.client.unask(id);
+    this.init.client.unelicit(id);
   }
 
   get options(): unknown {
@@ -101,11 +121,27 @@ export class DevinSession implements AgentSession {
   }
 
   private async ready(): Promise<void> {
-    const { client, id, cwd } = this.init;
+    const { client, cwd } = this.init;
     await client.ensure();
     if (this.generation === client.generation) return;
-    this.init.configOptions =
-      (await client.loadSession(id, cwd, this.init.mcpServers)).configOptions ?? this.init.configOptions;
+    const before = this.init.id;
+    try {
+      this.init.configOptions =
+        (await client.loadSession(before, cwd, this.init.mcpServers)).configOptions ??
+        this.init.configOptions;
+    } catch (e) {
+      this.init.log.warn("devin session/load failed, starting a new session", {
+        resumeId: before,
+        error: String(e),
+      });
+      const created = await client.request("session/new", { cwd, mcpServers: this.init.mcpServers });
+      this.detach(before);
+      this.init.id = String(created.sessionId);
+      this.init.configOptions = created.configOptions ?? this.init.configOptions;
+      this.attach();
+      this.init.onNewId(this.init.id);
+      this.fresh = true;
+    }
     this.generation = client.generation;
     await this.configure();
   }
@@ -119,10 +155,7 @@ export class DevinSession implements AgentSession {
   }
 
   async close(): Promise<void> {
-    this.init.client.unlisten(this.init.id);
-    this.init.client.unguard(this.init.id);
-    this.init.client.unask(this.init.id);
-    this.init.client.unelicit(this.init.id);
+    this.detach(this.init.id);
     this.init.onClose();
   }
 
@@ -226,13 +259,18 @@ export class DevinSession implements AgentSession {
   }
 
   async *prompt(
-    input: { content: ModelContent[]; preamble?: string },
+    input: Parameters<AgentSession["prompt"]>[0],
     signal: AbortSignal,
   ): AsyncIterable<AgentEvent> {
     let blocks: Block[];
     try {
+      if (input.preamble) this.preamble = input.preamble;
       await this.ready();
-      blocks = await this.promptBlocks(input);
+      const fresh = this.fresh;
+      const content = fresh && input.reseed ? await input.reseed() : input.content;
+      const preamble = input.preamble ?? (fresh ? this.preamble : undefined);
+      this.fresh = false;
+      blocks = await this.promptBlocks({ content, ...(preamble ? { preamble } : {}) });
     } catch (e) {
       yield { type: "finish", reason: "error", error: (e as Error).message };
       return;

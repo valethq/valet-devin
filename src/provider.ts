@@ -89,6 +89,16 @@ export function createProvider(ctx: PluginContext<DevinConfig>): {
         id = String(r.sessionId);
         configOptions = r.configOptions;
       }
+      const guard = async (toolCall: Record<string, unknown>) => {
+        // valet's own MCP tools are gated in ToolSurface.call; Devin asks about them too, so skip those here.
+        const rule = (toolCall._meta as Record<string, unknown> | undefined)?.["cognition.ai/permissionRule"];
+        if (typeof rule === "string" && rule.startsWith("mcp__valet__")) return undefined;
+        const name = String(toolCall.title ?? toolCall.kind ?? "tool");
+        const verdict = await opts.tools.authorize(name, toolCall.rawInput ?? {}, {
+          callId: String(toolCall.toolCallId ?? ""),
+        });
+        return "denied" in verdict ? verdict.denied : undefined;
+      };
       const devin: DevinSession = new DevinSession({
         client,
         id,
@@ -102,6 +112,9 @@ export function createProvider(ctx: PluginContext<DevinConfig>): {
         reseeded: id !== opts.resumeId && opts.resumeId !== undefined,
         log: ctx.log,
         blobPath: (blobId) => ctx.store.blobs.path(blobId),
+        guard,
+        onNewId: (newId) =>
+          ctx.store.sessions.setProviderState(opts.sessionId, PROVIDER_KEY, { resumeId: newId }),
         onClose: () => {
           sessions.delete(devin);
           tools.revoke(opts.sessionId);
@@ -109,16 +122,6 @@ export function createProvider(ctx: PluginContext<DevinConfig>): {
       });
       await devin.configure();
       sessions.add(devin);
-      client.guard(id, async (toolCall) => {
-        // valet's own MCP tools are gated in ToolSurface.call; Devin asks about them too, so skip those here.
-        const rule = (toolCall._meta as Record<string, unknown> | undefined)?.["cognition.ai/permissionRule"];
-        if (typeof rule === "string" && rule.startsWith("mcp__valet__")) return undefined;
-        const name = String(toolCall.title ?? toolCall.kind ?? "tool");
-        const verdict = await opts.tools.authorize(name, toolCall.rawInput ?? {}, {
-          callId: String(toolCall.toolCallId ?? ""),
-        });
-        return "denied" in verdict ? verdict.denied : undefined;
-      });
       ctx.store.sessions.setProviderState(opts.sessionId, PROVIDER_KEY, { resumeId: id });
       return devin;
     },

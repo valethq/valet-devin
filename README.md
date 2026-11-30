@@ -6,7 +6,7 @@ A [valet](https://github.com/valethq/valet-core) plugin. Imports `@valethq/sdk` 
 
 ## How it works
 
-- One long-lived `devin acp` child multiplexes every session. `open()` creates or loads an ACP session (`session/new` / `session/load`); the remote id is stored as `resumeId`. A load that fails reseeds with a fresh session so the caller sends the preamble.
+- One long-lived `devin acp` child multiplexes every session. `open()` creates or loads an ACP session (`session/new` / `session/load`); the remote id is stored as `resumeId`. A load that fails reseeds with a fresh session so the caller sends the preamble. If a restarted child can no longer load the session, a fresh session replaces it, its id is stored, and the next turn sends valet's `reseed` content with the cached preamble.
 - Effort and fast mode arrive as model options (`open({ effort, fast })`, `setModel(model, { effort, fast })`): the model, thought level and speed go through ACP `session/set_config_option`. `listModels` collapses `devin models` so each family is listed once with its `efforts` and `fast`.
 - Abort calls `session/cancel`; the child stays up for the next turn.
 

@@ -30,6 +30,8 @@ export function createUtility(ctx: PluginContext<DevinConfig>, client: AcpClient
         reseeded: false,
         log: ctx.log,
         blobPath: (id) => ctx.store.blobs.path(id),
+        guard: async () => "side jobs run without tools",
+        onNewId: () => {},
         onClose: () => {},
       });
       try {
