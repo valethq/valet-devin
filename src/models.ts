@@ -185,11 +185,11 @@ export function modelLister(
   hidden: () => HiddenModels = () => ({ fusion: true, adaptive: true }),
 ) {
   let cache: { at: number; models: ModelConfig[] } | undefined;
-  return async (): Promise<ModelInfo[]> => {
+  return async (force = false): Promise<ModelInfo[]> => {
     const keep = (models: ModelConfig[]) => models.filter((m) => !isHidden(m.id, hidden())).map(toModelInfo);
     const configured = cfg()?.models;
     if (configured) return keep(configured);
-    if (cache && Date.now() - cache.at < TTL_MS) return keep(cache.models);
+    if (!force && cache && Date.now() - cache.at < TTL_MS) return keep(cache.models);
     try {
       let collapsed = collapseModels(parseModels(await run()));
       if (!collapsed.length) throw new Error("no models parsed");
@@ -200,7 +200,8 @@ export function modelLister(
       }
       cache = { at: Date.now(), models: collapsed };
       return keep(cache.models);
-    } catch {
+    } catch (error) {
+      if (force) throw error;
       return keep(DEFAULT_MODELS);
     }
   };

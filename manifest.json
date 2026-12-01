@@ -13,6 +13,12 @@
       "inference": {
         "subsections": [
           {
+            "id": "account",
+            "label": "Account",
+            "order": -2,
+            "items": [{ "type": "badge", "from": "auth" }]
+          },
+          {
             "id": "behaviour",
             "label": "Behaviour",
             "items": [
@@ -47,7 +53,13 @@
                   "default": "accept-edits",
                   "style": "cards"
                 }
-              },
+              }
+            ]
+          },
+          {
+            "id": "models",
+            "label": "Models",
+            "items": [
               {
                 "id": "utilityModel",
                 "label": "Utility model",
@@ -93,13 +105,8 @@
                     }
                   }
                 ]
-              }
-            ]
-          },
-          {
-            "id": "models",
-            "label": "Models",
-            "items": [
+              },
+              { "type": "action", "text": "Reload models", "action": "reloadModels" },
               {
                 "id": "hideFusion",
                 "label": "Hide Fusion models",
@@ -131,7 +138,8 @@
                 "input": {
                   "type": "tags"
                 },
-                "advanced": true
+                "advanced": true,
+                "apply": "restart"
               }
             ]
           },
@@ -146,7 +154,8 @@
                 "input": {
                   "type": "tags"
                 },
-                "advanced": true
+                "advanced": true,
+                "apply": "restart"
               },
               {
                 "id": "refusalFallback",
@@ -155,7 +164,8 @@
                 "input": {
                   "type": "tags"
                 },
-                "advanced": true
+                "advanced": true,
+                "apply": "restart"
               },
               {
                 "id": "models",

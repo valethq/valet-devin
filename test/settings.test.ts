@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PluginContext, Setting, SettingsContribution } from "@valethq/sdk";
+import type { Display, PluginContext, Setting, SettingsContribution } from "@valethq/sdk";
 import type { DevinConfig } from "../src/config";
 import { hideAdaptive, hideFusion, permissionMode, registerSettings, utilityModel } from "../src/settings";
 import { createUsage } from "../src/usage";
@@ -14,8 +14,9 @@ function ctxWith(config: DevinConfig) {
 
 const manifest = JSON.parse(readFileSync(join(import.meta.dir, "..", "manifest.json"), "utf8"));
 const props: Record<string, { default?: unknown }> = Object.fromEntries(
-  (manifest.settings.sections.inference.subsections as { items: Setting[] }[])
+  (manifest.settings.sections.inference.subsections as { items: (Setting | Display)[] }[])
     .flatMap((s) => s.items)
+    .filter((s) => "input" in s)
     .map((s) => [s.id, { default: s.input.default }]),
 );
 
@@ -93,6 +94,7 @@ describe("usage on the settings page", () => {
         },
       } as unknown as PluginContext<DevinConfig>,
       async () => [],
+      async () => {},
       usage,
     );
     const [sub] = (await panel?.subsections?.()) ?? [];

@@ -24,6 +24,7 @@ export const acpMcpServer = (e: McpServerEntry): Record<string, unknown> => ({
 
 export function createProvider(ctx: PluginContext<DevinConfig>): {
   provider: AgentProvider;
+  reloadModels(): Promise<void>;
   dispose(): void;
 } {
   const cfg = () => ctx.config ?? {};
@@ -33,17 +34,11 @@ export function createProvider(ctx: PluginContext<DevinConfig>): {
     log: ctx.log,
   });
   const spawned = (c: DevinConfig) => JSON.stringify([c.command, c.refusalFallback, c.denyKinds]);
-  const spawnDrift = "command, refusalFallback and denyKinds can't change while valet runs";
-  // The ACP client is spawned once: refuse a save that changes how (the pre-save veto, so applied config never
-  // drifts from what is running). The config file plus a restart still changes them.
-  ctx.onConfigCheck((next, prev) => {
-    if (spawned(next) !== spawned(prev))
-      throw new Error(`${spawnDrift}: set them in the config file and restart`);
-  });
-  // spec-gap: file reloads skip onConfigCheck; throwing here keeps applied config on what is running and
-  // flags restartRequired. Everything else is read from ctx.config when it is used.
   ctx.onConfigChange((next, prev) => {
-    if (spawned(next) !== spawned(prev)) throw new Error(`${spawnDrift}: restart valet to apply them`);
+    if (spawned(next) !== spawned(prev))
+      throw new Error(
+        "Restart Valet to apply changes to the Devin command, refusal fallback, and denied tool kinds.",
+      );
   });
   const sessions = new Set<DevinSession>();
   const tools = toolEndpoint(ctx.http, {
@@ -58,15 +53,16 @@ export function createProvider(ctx: PluginContext<DevinConfig>): {
     return optionValues(r.configOptions, "model");
   };
 
+  const listModels = modelLister(cfg, undefined, acpModels, () => ({
+    fusion: hideFusion(ctx),
+    adaptive: hideAdaptive(ctx),
+  }));
   const provider: AgentProvider = {
     kind: "agent",
     id: PROVIDER_KEY,
     label: "Devin CLI",
     icon: "devin",
-    listModels: modelLister(cfg, undefined, acpModels, () => ({
-      fusion: hideFusion(ctx),
-      adaptive: hideAdaptive(ctx),
-    })),
+    listModels,
     utility: createUtility(ctx, client),
     async open(opts): Promise<AgentSession> {
       const session = ctx.store.sessions.get(opts.sessionId);
@@ -126,5 +122,11 @@ export function createProvider(ctx: PluginContext<DevinConfig>): {
       return devin;
     },
   };
-  return { provider, dispose: () => client.dispose() };
+  return {
+    provider,
+    async reloadModels() {
+      await listModels(true);
+    },
+    dispose: () => client.dispose(),
+  };
 }

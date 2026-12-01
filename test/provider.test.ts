@@ -264,17 +264,17 @@ test("rpc errors carry data", async () => {
   ).rejects.toThrow("Invalid params: Invalid value 'x' for config option 'model'");
 });
 
-test("a reloaded permissionMode applies to the next session; spawn settings are refused before the save", async () => {
+test("a reloaded permissionMode applies to the next session; spawn settings require a restart", async () => {
   const { cfg, ctx, reconfigure, open, logFile } = setup();
   await reconfigure({ ...cfg, permissionMode: "plan" });
   await open();
   const c = calls(logFile);
   expect(c.find((x) => x.method === "session/set_mode")?.params.modeId).toBe("plan");
   await expect(reconfigure({ ...cfg, permissionMode: "plan", denyKinds: ["execute"] })).rejects.toThrow(
-    "set them in the config file and restart",
+    "Restart Valet",
   );
   expect(ctx.config.denyKinds).toEqual(cfg.denyKinds);
-  // The refused save left nothing behind, so a later unrelated save goes through.
+  // Reverting the pending change allows live settings to apply again.
   await reconfigure({ ...cfg, permissionMode: "accept-edits" });
   expect(ctx.config.permissionMode).toBe("accept-edits");
 });

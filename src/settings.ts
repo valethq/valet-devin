@@ -1,7 +1,7 @@
 import type { ModelInfo, Option, PluginContext } from "@valethq/sdk";
 import { DEFAULT_UTILITY_MODEL, type DevinConfig, type Effort, MODES, type PermissionMode } from "./config";
 import { asEffort } from "./models";
-import { createUsage, type UsageService } from "./usage";
+import { createUsage, readDevinCredentials, type UsageService } from "./usage";
 
 type Ctx = PluginContext<DevinConfig>;
 
@@ -33,6 +33,7 @@ export function utilityModel(ctx: Ctx): { model: string; effort?: Effort } | und
 export function registerSettings(
   ctx: Ctx,
   listModels: () => Promise<ModelInfo[]>,
+  reloadModels: () => Promise<void>,
   usage: UsageService = createUsage(ctx),
 ): void {
   ctx.scopes.define({ name: "settings", version: 2, cardinality: "many" });
@@ -43,7 +44,18 @@ export function registerSettings(
       efforts: async ({ model }): Promise<Option[]> =>
         ((await listModels()).find((m) => m.id === model)?.efforts ?? []).map((e) => ({ value: e })),
     },
-    actions: { refresh: () => usage.refresh(true) },
+    views: {
+      async auth() {
+        try {
+          return (await readDevinCredentials())
+            ? { text: "Devin CLI credentials found", tone: "good" }
+            : { text: "No Devin CLI credentials found. Run devin auth login.", tone: "warning" };
+        } catch {
+          return { text: "Could not read Devin CLI credentials", tone: "warning" };
+        }
+      },
+    },
+    actions: { refresh: () => usage.refresh(true), reloadModels },
     subsections: async () => [
       { id: "usage", label: "Plan usage", order: -1, refreshMs: 15_000, items: await usage.view() },
     ],
