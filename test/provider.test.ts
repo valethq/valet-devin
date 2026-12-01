@@ -56,7 +56,7 @@ test("open, prompt maps events, setModel", async () => {
   await s.setModel?.("gpt-x", { effort: "high", fast: true });
   const c = calls(logFile);
   expect(c.find((x) => x.method === "session/new")?.params).toEqual({
-    cwd: "/tmp",
+    cwd: "/x",
     mcpServers: [
       expect.objectContaining({
         type: "http",
@@ -72,7 +72,9 @@ test("open, prompt maps events, setModel", async () => {
     "high",
     "fast",
   ]);
-  await expect(s.setModel?.("nope", {})).rejects.toThrow('model "nope" is not available in devin acp');
+  const unavailable: unknown = await s.setModel?.("nope", {}).catch((error: unknown) => error);
+  expect(unavailable).toBeInstanceOf(Error);
+  expect(unavailable).toHaveProperty("message", 'model "nope" is not available in devin acp');
   await s.close();
 });
 test("resume swallows replay; failed load reseeds", async () => {
@@ -124,11 +126,23 @@ test("a session lost with its child is replaced, stored, and the next turn sends
   await collect(s.prompt({ ...input("ping"), preamble: "persona" }, new AbortController().signal));
   const crashed = await collect(s.prompt(input("crash and forget"), new AbortController().signal));
   expect(crashed.at(-1)).toMatchObject({ type: "finish", reason: "error" });
+  const broken = await collect(
+    s.prompt(
+      {
+        ...input("hello"),
+        reseed: async () => [{ type: "image", mime: "image/png", blobId: "missing" }],
+      },
+      new AbortController().signal,
+    ),
+  );
+  expect(broken.at(-1)).toMatchObject({ type: "finish", reason: "error" });
   const reseed = async () => input("ping, with history").content;
   const events = await collect(s.prompt({ ...input("hello"), reseed }, new AbortController().signal));
   expect(events.at(-1)).toEqual({ type: "finish", reason: "stop" });
   expect(s.resumeId).not.toBe(before);
   expect(state["s1:devin-cli"]).toEqual({ resumeId: s.resumeId });
+  const workspaceCalls = calls(logFile).filter((x) => ["session/new", "session/load"].includes(x.method));
+  expect(workspaceCalls.map((x) => x.params.cwd)).toEqual(["/x", "/x", "/x"]);
   const prompts = calls(logFile).filter((x) => x.method === "session/prompt");
   expect(((prompts.at(-1)?.params.prompt ?? []) as { text: string }[]).map((b) => b.text)).toEqual([
     "persona",
@@ -259,9 +273,11 @@ test("rpc errors carry data", async () => {
   const client = new AcpClient({ command: cfg.command as string[], denyKinds: [], log: fakeCtxLog });
   disposers.push(async () => client.dispose());
   const { sessionId } = await client.request("session/new", { cwd: "/tmp", mcpServers: [] });
-  await expect(
-    client.request("session/set_config_option", { sessionId, configId: "model", value: "x" }),
-  ).rejects.toThrow("Invalid params: Invalid value 'x' for config option 'model'");
+  const error: unknown = await client
+    .request("session/set_config_option", { sessionId, configId: "model", value: "x" })
+    .catch((error: unknown) => error);
+  expect(error).toBeInstanceOf(Error);
+  expect(error).toHaveProperty("message", "Invalid params: Invalid value 'x' for config option 'model'");
 });
 
 test("a reloaded permissionMode applies to the next session; spawn settings are refused before the save", async () => {

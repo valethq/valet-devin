@@ -9,6 +9,7 @@ import { AcpClient } from "./acp";
 import { type DevinConfig, spawnCommand } from "./config";
 import { modelLister, optionValues } from "./models";
 import { DevinSession } from "./session";
+import { sessionDirectory } from "./session-project";
 import { hideAdaptive, hideFusion, permissionMode } from "./settings";
 import { createUtility } from "./utility";
 
@@ -58,7 +59,8 @@ export function createProvider(ctx: PluginContext<DevinConfig>): {
     return optionValues(r.configOptions, "model");
   };
 
-  const provider: AgentProvider = {
+  const provider: AgentProvider & { supportsRunnerWorktree: true } = {
+    supportsRunnerWorktree: true,
     kind: "agent",
     id: PROVIDER_KEY,
     label: "Devin CLI",
@@ -69,9 +71,7 @@ export function createProvider(ctx: PluginContext<DevinConfig>): {
     })),
     utility: createUtility(ctx, client),
     async open(opts): Promise<AgentSession> {
-      const session = ctx.store.sessions.get(opts.sessionId);
-      const project = session && ctx.store.projects.get(session.projectId);
-      const cwd = project?.workspaceDir ?? opts.cwd;
+      const cwd = sessionDirectory(ctx, opts.sessionId, opts.cwd);
       await client.ensure();
       const mcpServers = [acpMcpServer(tools.expose(opts.sessionId, opts.tools))];
       let id: string | undefined;

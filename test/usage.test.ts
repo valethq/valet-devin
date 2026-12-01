@@ -37,8 +37,12 @@ const maxPlan = {
 
 describe("credentials", () => {
   test("path follows XDG_DATA_HOME, then HOME", () => {
-    expect(devinCredentialsPath({ XDG_DATA_HOME: "/x", HOME: "/h" })).toBe("/x/devin/credentials.toml");
-    expect(devinCredentialsPath({ HOME: "/h" })).toBe("/h/.local/share/devin/credentials.toml");
+    expect(devinCredentialsPath({ XDG_DATA_HOME: "/x", HOME: "/h" })).toBe(
+      join("/x", "devin", "credentials.toml"),
+    );
+    expect(devinCredentialsPath({ HOME: "/h" })).toBe(
+      join("/h", ".local", "share", "devin", "credentials.toml"),
+    );
   });
 
   test("parses credentials.toml", () => {

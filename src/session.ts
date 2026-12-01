@@ -269,13 +269,12 @@ export class DevinSession implements AgentSession {
       const fresh = this.fresh;
       const content = fresh && input.reseed ? await input.reseed() : input.content;
       const preamble = input.preamble ?? (fresh ? this.preamble : undefined);
-      this.fresh = false;
       blocks = await this.promptBlocks({ content, ...(preamble ? { preamble } : {}) });
     } catch (e) {
       yield { type: "finish", reason: "error", error: (e as Error).message };
       return;
     }
-    yield* this.turn(blocks, signal);
+    yield* this.turn(blocks, signal, true);
   }
 
   /** `/compact` goes through the same session/prompt; Devin reports the compaction in the turn's updates. */
@@ -292,7 +291,7 @@ export class DevinSession implements AgentSession {
     );
   }
 
-  private async *turn(blocks: Block[], signal: AbortSignal): AsyncIterable<AgentEvent> {
+  private async *turn(blocks: Block[], signal: AbortSignal, isPrompt = false): AsyncIterable<AgentEvent> {
     const { client, id } = this.init;
     const state = newUpdateState(this.init.log, this.lastUsed);
     const queue: AgentEvent[] = [];
@@ -313,6 +312,7 @@ export class DevinSession implements AgentSession {
       .request("session/prompt", { sessionId: id, prompt: blocks })
       .then(
         (r) => {
+          if (isPrompt) this.fresh = false;
           const usage = (r.usage ?? {}) as Record<string, number>;
           push({
             type: "usage",
